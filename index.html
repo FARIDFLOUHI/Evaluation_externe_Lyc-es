@@ -32,6 +32,7 @@
     <option value="rel">Croiser deux indicateurs (nuage de points)</option>
   </select></label>
   <label id="grpctl" style="display:none">Groupe : <select id="grp"></select></label>
+  <label id="qctl" style="display:none">Rechercher : <input id="q" type="search" placeholder="un mot de l'indicateur" size="22"></label>
   <label id="indctl" style="display:none">Indicateur : <select id="ind"></select></label>
   <span id="relctl" style="display:none">
     <label>Horizontal : <select id="xsel"></select></label>
@@ -66,6 +67,9 @@ const key = (i, m) => String(i == null ? '' : i).trim() + '|' + String(m == null
 const YEARS = []; for (let y = 2015; y <= 2030; y++) YEARS.push(y);
 const LEVELS = [['Département', 'Département', '#e08a00'], ['Académie', 'Académie', '#2f9e44'], ['France', 'France', '#7a7a7a']];
 const $ = id => document.getElementById(id);
+const fold = x => String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const matchQ = r => { const q = fold($('q').value).trim(); return !q || q.split(/\s+/).every(w => fold(r.label + ' ' + r.groupe + ' ' + r.cle).includes(w)); };
+let qTimer = null;
 
 grist.ready({ requiredAccess: 'full' });
 grist.onOptions(o => { opts = o || {}; $('b100').checked = !!opts.base100; $('merge').checked = !!opts.merge; if (opts.mode) $('mode').value = opts.mode; $('view').value = ['comp', 'each', 'rel'].includes(opts.view) ? opts.view : 'arch'; $('ipsc').checked = !!opts.ipsc; $('reg').checked = !!opts.reg; $('simc').checked = !!opts.simc; render(); });
@@ -99,6 +103,7 @@ function save(k, v) { opts[k] = v; grist.setOption(k, v); }
 $('year').onchange = e => { save('year', +e.target.value); render(); };
 $('view').onchange = e => { save('view', e.target.value); render(); };
 $('refresh').onclick = () => render();
+$('q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => render(), 250); };
 $('ind').onchange = e => { save('ind', e.target.value); render(); };
 $('grp').onchange = e => { save('grp', e.target.value); save('ind', ''); render(); };
 $('xsel').onchange = e => { save('rx', e.target.value); render(); };
@@ -165,9 +170,10 @@ async function renderEach(myId) {
   const out = $('out');
   const rd = document.createElement('div'); rd.className = 'resume'; rd.textContent = d.resume; out.appendChild(rd);
   const g = fillGroups(d.rows);
-  const list = d.rows.filter(r => inGroup(r, g) && r.c.items && r.c.items.length);
-  if (!list.length) { $('msg').textContent = "Aucun indicateur avec des valeurs dans ce groupe."; $('ind').innerHTML = ''; return; }
-  $('ind').innerHTML = list.map(r => `<option value="${r.cle}">${r.label}</option>`).join('');
+  const searching = $('q').value.trim() !== '';
+  const list = d.rows.filter(r => (searching || inGroup(r, g)) && matchQ(r) && r.c.items && r.c.items.length);
+  if (!list.length) { $('msg').textContent = searching ? "Aucun indicateur avec des valeurs ne correspond à la recherche (elle porte sur tous les groupes)." : "Aucun indicateur avec des valeurs dans ce groupe."; $('ind').innerHTML = ''; return; }
+  $('ind').innerHTML = list.map(r => `<option value="${r.cle}">${searching ? r.groupe + ' : ' : ''}${r.label}</option>`).join('');
   const sel = list.find(r => r.cle === opts.ind) || list[0];
   $('ind').value = sel.cle;
   const c = sel.c;
@@ -270,11 +276,11 @@ async function renderRel(myId) {
   if (myId !== rid) return;
   const list = d.rows.filter(r => r.c.items && r.c.items.length && r.c.mine !== null && r.c.mine !== undefined);
   if (list.length < 2) { $('msg').textContent = "Il faut au moins deux indicateurs avec des valeurs pour croiser."; return; }
-  const optHtml = list.map(r => `<option value="${r.cle}">${r.groupe} : ${r.label}</option>`).join('');
-  $('xsel').innerHTML = optHtml; $('ysel').innerHTML = optHtml;
   const pick = (k, alt) => (list.find(r => r.cle === k) || list.find(r => r.cle === alt) || list[0]);
   const rx = pick(opts.rx, 'Eloignement');
   const ry = pick(opts.ry, 'Reussite_GT') === rx ? (list.find(r => r !== rx)) : pick(opts.ry, 'Reussite_GT');
+  const optHtml = list.filter(r => matchQ(r) || r === rx || r === ry).map(r => `<option value="${r.cle}">${r.groupe} : ${r.label}</option>`).join('');
+  $('xsel').innerHTML = optHtml; $('ysel').innerHTML = optHtml;
   $('xsel').value = rx.cle; $('ysel').value = ry.cle;
   const mapX = {}; rx.c.items.forEach(o => { mapX[ptKey(o)] = o; });
   const pts = [];
@@ -364,6 +370,7 @@ function render() {
   $('listbox').style.display = comp ? 'none' : '';
   $('refresh').style.display = comp ? '' : 'none';
   $('indctl').style.display = (v === 'each') ? '' : 'none';
+  $('qctl').style.display = (v === 'each' || v === 'rel') ? '' : 'none';
   $('grpctl').style.display = (v === 'comp' || v === 'each') ? '' : 'none';
   $('relctl').style.display = (v === 'rel') ? 'contents' : 'none';
   if (v === 'comp') { renderComp(myId); return; }
